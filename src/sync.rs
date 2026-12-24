@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::Path;
 
 use serde_json::{Value, json};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -30,6 +31,18 @@ impl Repository {
         git: &impl GitBackend,
         options: SyncOptions,
     ) -> Result<Value> {
+        self.sync_with_claude(source, git, options, None)
+    }
+
+    /// Like `sync`, and also backs up the Claude Code sessions found in
+    /// `claude_projects` (`~/.claude/projects`) when it is given.
+    pub fn sync_with_claude(
+        &self,
+        source: &impl SessionSource,
+        git: &impl GitBackend,
+        options: SyncOptions,
+        claude_projects: Option<&Path>,
+    ) -> Result<Value> {
         let _lock = self.lock()?;
         if options.scheduled
             && let Some(last_success) = self.load_state()?["last_success_at"].as_str()
@@ -41,7 +54,7 @@ impl Repository {
         }
         git.prepare(self, options.push)?;
         self.save_state(json!({"last_attempt_at": utc_now(), "phase": "export"}))?;
-        let result = self.sync_inner(source, git, options);
+        let result = self.sync_inner(source, git, options, claude_projects);
         if let Err(error) = &result {
             let _ = self.save_state(json!({"phase": "error", "last_error": error.to_string(), "last_error_at": utc_now()}));
         }
@@ -53,6 +66,7 @@ impl Repository {
         source: &impl SessionSource,
         git: &impl GitBackend,
         options: SyncOptions,
+        claude_projects: Option<&Path>,
     ) -> Result<Value> {
         let mut index = self.load_index()?;
         let live_sessions = source.list_sessions()?;
@@ -102,13 +116,33 @@ impl Repository {
         }
         let total = records.len();
         self.save_index(&index)?;
+
+        let claude = match claude_projects {
+            Some(projects) => {
+                self.save_state(json!({"phase": "claude-export"}))?;
+                let claude = self.sync_claude(projects, options.force)?;
+                errors.extend(claude.errors.iter().cloned());
+                let total = self.load_claude_index()?["sessions"]
+                    .as_object()
+                    .expect("validated index")
+                    .len();
+                Some(json!({
+                    "scanned": claude.scanned, "exported": claude.exported,
+                    "total_backed_up": total,
+                }))
+            }
+            None => None,
+        };
         self.save_state(json!({"phase": if options.push { "git-push" } else { "git-commit" }}))?;
         let git_report = git.commit_and_push(self, options.push)?;
-        let report = json!({
+        let mut report = json!({
             "scanned": live_sessions.len(), "exported": exported, "total_backed_up": total,
             "committed": git_report.committed, "pushed": git_report.pushed,
             "errors": errors, "synced_at": utc_now(),
         });
+        if let Some(claude) = claude {
+            report["claude"] = claude;
+        }
         let mut state_update = json!({
             "phase": if errors.is_empty() { "done" } else { "partial" },
             "last_report": report, "last_error": errors.first(),

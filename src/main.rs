@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use opencode_sync::{
     DEFAULT_INTERVAL_SECONDS, Git, LaunchAgent, OpenCode, ProcessRunner, Repository,
-    RestoreAllOptions, RestoreOptions, Result, SyncError, SyncOptions,
+    RestoreAllOptions, RestoreOptions, Result, SyncError, SyncOptions, default_claude_projects_dir,
 };
 use serde_json::{Value, json};
 
@@ -56,6 +56,15 @@ enum Commands {
         no_push: bool,
         #[arg(long, help = "Skip if a full remote backup already succeeded today")]
         scheduled: bool,
+        #[arg(long, help = "Do not back up Claude Code sessions")]
+        no_claude: bool,
+        #[arg(
+            long,
+            env = "OPENCODE_SYNC_CLAUDE_DIR",
+            conflicts_with = "no_claude",
+            help = "Claude Code projects folder (default: $CLAUDE_CONFIG_DIR/projects or ~/.claude/projects)"
+        )]
+        claude_dir: Option<PathBuf>,
     },
     #[command(about = "Show backup and automatic scheduling status")]
     Status,
@@ -160,15 +169,25 @@ fn run(cli: Cli) -> Result<Value> {
             force,
             no_push,
             scheduled,
-        } => repo.sync(
-            &OpenCode::new(&repo, &runner)?,
-            &Git::new(&runner),
-            SyncOptions {
-                force,
-                push: !no_push,
-                scheduled,
-            },
-        ),
+            no_claude,
+            claude_dir,
+        } => {
+            let claude_dir = if no_claude {
+                None
+            } else {
+                claude_dir.or_else(default_claude_projects_dir)
+            };
+            repo.sync_with_claude(
+                &OpenCode::new(&repo, &runner)?,
+                &Git::new(&runner),
+                SyncOptions {
+                    force,
+                    push: !no_push,
+                    scheduled,
+                },
+                claude_dir.as_deref(),
+            )
+        }
         Commands::Status => {
             let index = repo.load_index()?;
             let mut result = repo.load_state()?;
@@ -176,6 +195,12 @@ fn run(cli: Cli) -> Result<Value> {
             result["repo"] = json!(repo.root());
             result["total_backed_up"] = json!(
                 index["sessions"]
+                    .as_object()
+                    .expect("validated index")
+                    .len()
+            );
+            result["claude_total_backed_up"] = json!(
+                repo.load_claude_index()?["sessions"]
                     .as_object()
                     .expect("validated index")
                     .len()

@@ -40,6 +40,8 @@ fn public_project_remote_is_not_a_backup_destination() {
         "https://github.com/wioui/opencode-sync-sessions",
         "git@github.com:wioui/opencode-sync-sessions.git",
         "ssh://git@github.com/wioui/opencode-sync-sessions.git",
+        "https://github.com/wioui/claude-opencode-sync-sessions.git",
+        "git@github.com:wioui/claude-opencode-sync-sessions.git",
     ] {
         assert!(
             validate_remote(remote)

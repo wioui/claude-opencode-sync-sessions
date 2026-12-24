@@ -7,12 +7,19 @@ use std::path::Path;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
+use crate::claude::claude_file_key;
 use crate::config::{ensure_backup_folder, validate_remote};
 use crate::process::checked;
 use crate::storage::{atomic_write, session_file_id};
 use crate::{BackupConfig, CONFIG_FILE, CommandRunner, CommandSpec, Repository, Result, SyncError};
 
-const BACKUP_FILES: &[&str] = &[".gitignore", ".gitattributes", CONFIG_FILE, "index.json"];
+const BACKUP_FILES: &[&str] = &[
+    ".gitignore",
+    ".gitattributes",
+    CONFIG_FILE,
+    "index.json",
+    "claude-index.json",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GitReport {
@@ -163,7 +170,11 @@ impl<R: CommandRunner> GitBackend for Git<'_, R> {
 
     fn commit_and_push(&self, repo: &Repository, push: bool) -> Result<GitReport> {
         self.ensure_repo(repo, push)?;
-        let allowed = |name: &str| BACKUP_FILES.contains(&name) || session_file_id(name).is_some();
+        let allowed = |name: &str| {
+            BACKUP_FILES.contains(&name)
+                || session_file_id(name).is_some()
+                || claude_file_key(name).is_some()
+        };
         let staged = self.command(repo, &["diff", "--cached", "--name-only", "-z"], 300)?;
         let staged_names = nul_names(&staged)?;
         if staged_names.iter().any(|name| !allowed(name)) {
@@ -190,6 +201,19 @@ impl<R: CommandRunner> GitBackend for Git<'_, R> {
             }
             files.insert(file.to_owned());
         }
+        let claude_index = repo.load_claude_index()?;
+        let claude_records = claude_index["sessions"]
+            .as_object()
+            .expect("validated index");
+        for record in claude_records.values() {
+            let file = record["file"].as_str().expect("validated entry");
+            if !repo.claude_path(file)?.is_file() {
+                return Err(SyncError::new(
+                    "An indexed Claude transcript is missing on disk; no backup deletion has been published.",
+                ));
+            }
+            files.insert(file.to_owned());
+        }
 
         let tracked = self.command(repo, &["ls-files", "-z"], 300)?;
         for name in nul_names(&tracked)?.into_iter().chain(staged_names) {
@@ -201,6 +225,22 @@ impl<R: CommandRunner> GitBackend for Git<'_, R> {
                     {
                         return Err(SyncError::new(
                             "A tracked transcript is missing on disk; no backup deletion has been published.",
+                        ));
+                    }
+                }
+                files.insert(name.to_owned());
+            } else if let Some(key) = claude_file_key(name) {
+                // Same rule: only a JSONL/gzip transition may remove a backed-up
+                // Claude transcript.
+                if !repo.claude_path(name)?.is_file() {
+                    let replacement = claude_records
+                        .get(key)
+                        .and_then(|record| record["file"].as_str());
+                    if !replacement
+                        .is_some_and(|file| file != name && repo.root().join(file).is_file())
+                    {
+                        return Err(SyncError::new(
+                            "A tracked Claude transcript is missing on disk; no backup deletion has been published.",
                         ));
                     }
                 }

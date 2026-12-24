@@ -3,8 +3,8 @@ name = "opencode-sync"
 version = "0.1.1"
 edition = "2024"
 rust-version = "1.100.1"
-description = "Incremental Git backups and safe restores for OpenCode V2 sessions"
-repository = "https://github.com/wioui/opencode-sync-sessions"
+description = "Incremental Git backups and safe restores for OpenCode V2 and Claude Code sessions"
+repository = "https://github.com/wioui/claude-opencode-sync-sessions"
 publish = false
 build = false
 

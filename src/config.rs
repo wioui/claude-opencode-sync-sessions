@@ -126,9 +126,12 @@ pub(crate) fn validate_remote(remote: &str) -> Result<()> {
         return Err(invalid());
     }
     if hostname.eq_ignore_ascii_case("github.com")
-        && path
-            .trim_end_matches(".git")
-            .eq_ignore_ascii_case("wioui/opencode-sync-sessions")
+        && [
+            "wioui/opencode-sync-sessions",
+            "wioui/claude-opencode-sync-sessions",
+        ]
+        .iter()
+        .any(|public| path.trim_end_matches(".git").eq_ignore_ascii_case(public))
     {
         return Err(SyncError::new(
             "The public project repository is not a backup destination. Create your own private repository.",

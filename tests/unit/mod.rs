@@ -1,5 +1,6 @@
 mod agent;
 mod api;
+mod claude;
 mod compatibility;
 mod config;
 mod git;

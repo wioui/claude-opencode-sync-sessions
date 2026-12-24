@@ -1,6 +1,6 @@
-# OpenCode Session Sync
+# Claude Code + OpenCode Session Sync
 
-A small Rust CLI to **back up your OpenCode V2 conversations to Git and restore them on another computer**. Includes messages, archived sessions and sub-sessions—not your project files or OpenCode configuration.
+A small Rust CLI to **back up your OpenCode V2 and Claude Code conversations to Git and restore them on another computer**. Includes messages, archived sessions and sub-sessions—not your project files or OpenCode configuration.
 
 > **This repository is public code + synthetic examples only. Keep real backups in your own private repository.** Transcripts can contain prompts, source code, file paths and secrets. They are not redacted or encrypted.
 
@@ -9,7 +9,7 @@ A small Rust CLI to **back up your OpenCode V2 conversations to Git and restore 
 Requires **[Rust 1.100.1+ / Cargo](https://rustup.rs/)**, **Git**, and **[OpenCode V2](https://opencode.ai/docs/)** in your `PATH`. Works on macOS and Linux.
 
 ```sh
-cargo install --git https://github.com/wioui/opencode-sync-sessions.git --locked
+cargo install --git https://github.com/wioui/claude-opencode-sync-sessions.git --locked
 opencode-sync --help
 ```
 
@@ -40,6 +40,16 @@ Add the `export` line to your shell profile, or pass `--repo /path/to/backup` to
 After a successful push, run `opencode-sync install-agent`. It checks daily and at login while the Mac is awake; daily deduplication uses UTC dates. Disable with `opencode-sync uninstall-agent`. Logs are in your backup's `logs/` folder.
 
 If macOS blocks access under Documents, grant the installed binary **Full Disk Access** and reinstall the job. Keep the binary at its installed path.
+
+### Claude Code sessions
+
+`sync` also backs up **Claude Code** sessions: every `~/.claude/projects/<project>/<session>.jsonl` (and sub-agent transcripts in `<session>/subagents/*.jsonl`) is copied verbatim into `claude-sessions/`, with its own `claude-index.json`, in the same commit and push. `tool-results/` files are not backed up.
+
+- Incremental: a session is copied again only when its content (SHA-256) changed.
+- Deleting a session in Claude Code does **not** delete its backup (`present_locally: false`).
+- `--claude-dir <path>` (or `OPENCODE_SYNC_CLAUDE_DIR`) changes the source; default `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`.
+- `--no-claude` skips Claude Code sessions. `status` reports `claude_total_backed_up`.
+- Restore: copy a file from `claude-sessions/<project>/` back to `~/.claude/projects/<project>/`, then run `claude --resume` in that project folder.
 
 ## 3. Restore on another computer
 
